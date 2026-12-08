@@ -1,0 +1,29 @@
+# Sandbox stand-in for Amplify: every push to non-prod/* or prod/* records a successful GitHub Deployment.
+# The CM-01 collector reads these the way it will read Amplify build results in the real repo.
+name: cm01-deploy-sim
+on:
+  push:
+    branches: ["non-prod/**", "prod/**"]
+permissions:
+  deployments: write
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Record a simulated deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          BRANCH: ${{ github.ref_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          case "$BRANCH" in non-prod/*) ENV=nonprod ;; prod/*) ENV=prod ;; esac
+          ID=$(jq -n --arg ref "$SHA" --arg env "$ENV" \
+                '{ref:$ref, environment:$env, auto_merge:false, required_contexts:[], description:"Simulated Amplify build (sandbox)"}' \
+              | gh api "repos/$REPO/deployments" --input - --jq .id)
+          gh api "repos/$REPO/deployments/$ID/statuses" -f state=success -f log_url="$RUN_URL" \
+            -f description="Simulated build OK" --silent
+          echo "Deployment $ID to $ENV for ${SHA:0:7}" | tee -a "$GITHUB_STEP_SUMMARY"

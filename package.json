@@ -1,0 +1,2 @@
+{ "name": "cm01-sandbox", "version": "0.0.0", "private": true, "type": "module",
+  "scripts": { "test": "node --test", "lint": "node --check src/map.js" } }

@@ -1,0 +1,100 @@
+# CM-01 PR checks: one job (GitHub bills each job by the whole minute).
+# Rules: branch prefix, Jira key in branch or title, promotion order. Then lint + tests.
+# Mode: repo variable CM01_MODE = enforce (default) or report (failures are reported, never block).
+name: cm01-pr-checks
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "PR number (re-runs the checks for a PR that a bot opened)"
+        required: true
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: cm01-checks-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: true
+jobs:
+  cm01-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR_INPUT: ${{ inputs.pr }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            gh api "repos/$REPO/pulls/$PR_INPUT" > pr.json
+          else
+            jq '.pull_request' "$GITHUB_EVENT_PATH" > pr.json
+          fi
+          jq -r '.head.ref'  pr.json > head.txt
+          jq -r '.base.ref'  pr.json > base.txt
+          jq -r '.title'     pr.json > title.txt
+          jq -r '.user.login' pr.json > author.txt
+          jq -r '.head.sha'  pr.json > sha.txt
+
+      - name: CM-01 rules
+        env:
+          MODE: ${{ vars.CM01_MODE || 'enforce' }}
+        run: |
+          HEAD=$(cat head.txt); BASE=$(cat base.txt); TITLE=$(cat title.txt); AUTHOR=$(cat author.txt)
+          KEY_RE='[A-Z][A-Z0-9]+-[0-9]+'
+          fails=(); notes=(); kind=""
+          # --- promotion order ---------------------------------------------------------------
+          if [ "$BASE" = "main" ]; then
+            if   [[ "$HEAD" =~ ^prod/ ]]; then kind=back-merge
+            elif [[ "$HEAD" =~ ^(feature|bugfix)/[A-Za-z0-9._-]+$ ]]; then kind=feature
+            elif [[ "$HEAD" =~ ^hotfix/ ]]; then fails+=("Hotfix PRs go to non-prod first, then prod. Retarget this PR to the non-prod branch.")
+            else fails+=("Branch '$HEAD' has no allowed prefix. Use feature/KEY-123-short-desc or bugfix/KEY-123-short-desc.")
+            fi
+          elif [[ "$BASE" =~ ^non-prod/ ]]; then
+            if   [ "$HEAD" = "main" ]; then kind=promotion
+            elif [[ "$HEAD" =~ ^hotfix/[A-Za-z0-9._-]+$ ]]; then kind=hotfix
+            else fails+=("non-prod accepts only main (promotion) or hotfix/* branches. Open feature PRs against main.")
+            fi
+          elif [[ "$BASE" =~ ^prod/ ]]; then
+            if [[ "$HEAD" =~ ^non-prod/ ]]; then kind=release
+            else fails+=("prod accepts only the non-prod branch (release PR). Code reaches prod through main → non-prod first.")
+            fi
+          else
+            fails+=("Target branch '$BASE' is not part of the flow (main, non-prod/*, prod/*).")
+          fi
+          # --- Jira key (feature and hotfix work only; promotions carry many tickets) ----------
+          if [ "$kind" = "feature" ] || [ "$kind" = "hotfix" ]; then
+            if [ "$AUTHOR" = "dependabot[bot]" ]; then
+              notes+=("Jira key not required for $AUTHOR.")
+            elif [[ "$HEAD" =~ $KEY_RE ]] || [[ "$TITLE" =~ $KEY_RE ]]; then
+              key="${BASH_REMATCH[0]}"; notes+=("Jira key found: $key")
+            elif echo "$HEAD $TITLE" | grep -Eiq "$KEY_RE"; then
+              fails+=("Jira key must be upper case, e.g. CMS-123 (found a lower-case key).")
+            else
+              fails+=("No Jira key. Put it in the branch name (feature/CMS-123-map-zoom) or the PR title (CMS-123: map zoom).")
+            fi
+          fi
+          # --- report ----------------------------------------------------------------------------
+          {
+            echo "### CM-01 checks · ${kind:-blocked} · \`$HEAD\` → \`$BASE\`"
+            for n in "${notes[@]}"; do echo "- ✅ $n"; done
+            for f in "${fails[@]}"; do echo "- ❌ $f"; done
+            [ ${#fails[@]} -eq 0 ] && echo "- ✅ Promotion order OK"
+            echo; echo "Mode: **$MODE**"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for f in "${fails[@]}"; do echo "::error title=CM-01::$f"; done
+          if [ ${#fails[@]} -gt 0 ]; then
+            if [ "$MODE" = "report" ]; then echo "::warning title=CM-01::Report-only mode: not blocking."; exit 0; fi
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Lint and tests
+        run: |
+          npm run lint
+          npm test
