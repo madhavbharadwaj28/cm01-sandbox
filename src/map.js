@@ -1,3 +1,3 @@
 // Dummy app code for the CM-01 sandbox.
-export const MAP_MAX_ZOOM = 20;
+export const MAP_MAX_ZOOM = 19;
 export const clampZoom = (z) => Math.max(0, Math.min(MAP_MAX_ZOOM, z));
