@@ -13,3 +13,5 @@ Branches: `main` → `non-prod/cm01-sandbox` → `prod/cm01-sandbox`.
 | Release PR into prod needs code-owner approval | ruleset + CODEOWNERS |
 | SemVer tag + GitHub Release on every prod merge | `release.yml` |
 | Back-merge PR prod → main when prod has changes main lacks | `back-merge.yml` |
+
+Typo fixed.
