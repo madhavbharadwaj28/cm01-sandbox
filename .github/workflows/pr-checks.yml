@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       pr:
-        description: "PR number (re-runs the checks for a PR that a bot opened)"
+        description: "PR number (manual re-run; results show in the run, not on the PR)"
         required: true
 permissions:
   contents: read
@@ -22,6 +22,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Read the PR
+        id: pr
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
@@ -38,6 +39,7 @@ jobs:
           jq -r '.title'     pr.json > title.txt
           jq -r '.user.login' pr.json > author.txt
           jq -r '.head.sha'  pr.json > sha.txt
+          echo "sha=$(grep -Eo '^[0-9a-f]{40}$' sha.txt)" >> "$GITHUB_OUTPUT"
 
       - name: CM-01 rules
         env:
@@ -49,6 +51,7 @@ jobs:
           # --- promotion order ---------------------------------------------------------------
           if [ "$BASE" = "main" ]; then
             if   [[ "$HEAD" =~ ^prod/ ]]; then kind=back-merge
+              notes+=("Back-merge: merge with **Create a merge commit** (not squash), so prod history stays on main.")
             elif [[ "$HEAD" =~ ^(feature|bugfix)/[A-Za-z0-9._-]+$ ]]; then kind=feature
             elif [[ "$HEAD" =~ ^hotfix/ ]]; then fails+=("Hotfix PRs go to non-prod first, then prod. Retarget this PR to the non-prod branch.")
             else fails+=("Branch '$HEAD' has no allowed prefix. Use feature/KEY-123-short-desc or bugfix/KEY-123-short-desc.")
@@ -82,7 +85,7 @@ jobs:
             echo "### CM-01 checks · ${kind:-blocked} · \`$HEAD\` → \`$BASE\`"
             for n in "${notes[@]}"; do echo "- ✅ $n"; done
             for f in "${fails[@]}"; do echo "- ❌ $f"; done
-            [ ${#fails[@]} -eq 0 ] && echo "- ✅ Promotion order OK"
+            if [ ${#fails[@]} -eq 0 ]; then echo "- ✅ Promotion order OK"; fi
             echo; echo "Mode: **$MODE**"
           } >> "$GITHUB_STEP_SUMMARY"
           for f in "${fails[@]}"; do echo "::error title=CM-01::$f"; done
@@ -93,8 +96,10 @@ jobs:
 
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && steps.pr.outputs.sha || '' }}
           persist-credentials: false
       - name: Lint and tests
         run: |
           npm run lint
           npm test
+
