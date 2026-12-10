@@ -1,6 +1,7 @@
 # CM-01 back-merge: when prod has file changes that main lacks (a hotfix), open a PR prod → main.
-# PRs opened with GITHUB_TOKEN do not start other workflows, so this job also starts cm01-pr-checks
-# for the new PR (workflow_dispatch is allowed from GITHUB_TOKEN). Real repo: use a GitHub App token instead.
+# A PR opened with GITHUB_TOKEN waits for a maintainer to click "Approve and run" before cm01-checks runs
+# (GitHub's guard for bot PRs). Merge it with a merge commit so prod history reaches main.
+# Real repo: same flow; a GitHub App token would start the checks without the click.
 name: cm01-back-merge
 on:
   push:
@@ -8,7 +9,6 @@ on:
 permissions:
   contents: read
   pull-requests: write
-  actions: write
 concurrency:
   group: cm01-back-merge
   cancel-in-progress: false
@@ -34,5 +34,4 @@ jobs:
                    --body "Opened automatically by CM-01: \`$BRANCH\` has $FILES changed file(s) that \`main\` does not have (usually a hotfix). Merge this so the fix is not lost in the next release.")
             N=${URL##*/}; echo "Opened back-merge PR #$N"
           fi
-          gh workflow run cm01-pr-checks --repo "$REPO" --ref "$BRANCH" -f pr="$N"
-          echo "### Back-merge PR #$N (checks started)" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Back-merge PR #$N: a maintainer clicks Approve and run, then merges with a merge commit" >> "$GITHUB_STEP_SUMMARY"
